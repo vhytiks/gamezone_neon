@@ -35,10 +35,22 @@ button{border:0;border-radius:12px;padding:12px 15px;background:linear-gradient(
 .leader{padding:11px 12px;margin:7px 0;background:#17122a;border-radius:12px;display:flex;justify-content:space-between;font-size:13px}
 .daily{width:100%;margin-top:14px;background:linear-gradient(90deg,#00a9c7,#6654ff)}
 footer{text-align:center;color:#756c91;font-size:10px;margin-top:28px}
+.online-box{margin-top:14px;padding:14px;background:#0d0a1c;border:1px solid #6742a755;border-radius:14px}
+.room-code{font-size:30px;font-weight:900;letter-spacing:7px;color:var(--cyan);margin:14px 0}
+.online-input{width:100%;padding:13px;margin:8px 0;border-radius:10px;border:1px solid #7655b6;background:#090714;color:white;font-size:18px;text-align:center;text-transform:uppercase}
+.online-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px}
+.online-actions button{flex:1;min-width:110px}
+.player-line{padding:10px;margin:7px 0;background:#21183c;border-radius:10px}
+.move-button{font-size:25px;min-width:75px;margin:5px}
 </style>
 </head>
 <body>
-<header><div class="logo">GAME<b>ZONE</b> <span style="color:#a98bff">NEON</span></div><div class="avatar">👾</div></header>
+
+<header>
+ <div class="logo">GAME<b>ZONE</b> <span style="color:#a98bff">NEON</span></div>
+ <div class="avatar">👾</div>
+</header>
+
 <section class="hero">
  <div class="eyebrow">WELCOME TO THE ARCADE</div>
  <h1>Твоя игровая вселенная</h1>
@@ -50,113 +62,584 @@ footer{text-align:center;color:#756c91;font-size:10px;margin-top:28px}
  </div>
  <button class="daily" onclick="dailyReward()">🎁 Забрать ежедневную награду</button>
 </section>
+
 <div class="section-title"><h2>Мини-игры</h2><span>АРКАДА / 04</span></div>
+
 <div class="games">
  <button class="game" onclick="openGame('number')"><span class="emoji">🔢</span><strong>Угадай число</strong><small>Найди число от 1 до 10</small></button>
  <button class="game" onclick="openGame('rps')"><span class="emoji">✊</span><strong>КНБ</strong><small>Камень, ножницы, бумага</small></button>
  <button class="game" onclick="openGame('quiz')"><span class="emoji">🧠</span><strong>Викторина</strong><small>Проверь свои знания</small></button>
  <button class="game" onclick="openGame('ttt')"><span class="emoji">❌</span><strong>Крестики-нолики</strong><small>Сыграй против компьютера</small></button>
 </div>
+
 <div class="section-title"><h2>🏆 Топ игроков</h2><span>РЕЙТИНГ</span></div>
 <div id="leaders"><div class="leader">Загрузка рейтинга...</div></div>
+
 <section class="panel" id="gamePanel">
- <h2 id="gameTitle">Игра</h2><div id="gameContent"></div><div id="notice"></div>
+ <h2 id="gameTitle">Игра</h2>
+ <div id="gameContent"></div>
+ <div id="notice"></div>
  <button class="back secondary" onclick="closeGame()">← Назад</button>
 </section>
+
 <footer>GAMEZONE NEON · PLAY FAIR · HAVE FUN</footer>
+
 <script>
 const tg=window.Telegram?.WebApp;
-tg?.ready();tg?.expand();
-let profile=null, secretNumber=0, quizIndex=0, board=[], over=false;
+tg?.ready();
+tg?.expand();
+
+let profile=null;
+let secretNumber=0;
+let quizIndex=0;
+let board=[];
+let over=false;
+
+let currentOnlineRoom=null;
+let onlinePollTimer=null;
+let onlineMoveSent=false;
+let onlineLastResult=null;
+
 const $=id=>document.getElementById(id);
-function authHeaders(){return {'Content-Type':'application/json','X-Telegram-Init-Data':tg?.initData||''};}
-async function api(path,options={}) {
- const res=await fetch(path,{...options,headers:{...authHeaders(),...(options.headers||{})}});
- if(!res.ok) throw new Error(res.status===401?'Открой приложение через Telegram-бота.':'Ошибка сервера');
- return res.json();
+
+function authHeaders(){
+ return {
+  'Content-Type':'application/json',
+  'X-Telegram-Init-Data':tg?.initData||''
+ };
 }
+
+async function api(path,options={}){
+ const res=await fetch(path,{
+  ...options,
+  headers:{...authHeaders(),...(options.headers||{})}
+ });
+
+ let data={};
+ try{
+  data=await res.json();
+ }catch(e){}
+
+ if(!res.ok){
+  throw new Error(
+   data.error ||
+   (res.status===401
+    ? 'Открой приложение через Telegram-бота.'
+    : 'Ошибка сервера: '+res.status)
+  );
+ }
+
+ return data;
+}
+
 async function loadProfile(){
  try{
   profile=await api('/api/profile');
-  $('welcome').textContent='Привет, '+(profile.first_name||'игрок')+'! Готов к игре?';
-  $('coins').textContent=profile.coins;$('level').textContent=profile.level;
+
+  $('welcome').textContent=
+   'Привет, '+(profile.first_name||'игрок')+'! Готов к игре?';
+
+  $('coins').textContent=profile.coins;
+  $('level').textContent=profile.level;
   $('played').textContent=profile.games_played;
- }catch(e){$('welcome').textContent=e.message;}
+ }catch(e){
+  $('welcome').textContent=e.message;
+ }
 }
+
 async function loadLeaders(){
- try{const rows=await api('/api/leaderboard');$('leaders').innerHTML=rows.length?rows.map((r,i)=>`<div class="leader"><span>${i+1}. ${escapeHtml(r.name)}</span><b>⭐ ${r.xp} XP</b></div>`).join(''):'<div class="leader">Пока нет игроков — стань первым!</div>';}
- catch(e){$('leaders').innerHTML='<div class="leader">Рейтинг появится после запуска.</div>';}
+ try{
+  const rows=await api('/api/leaderboard');
+
+  $('leaders').innerHTML=rows.length
+   ? rows.map((r,i)=>
+      `<div class="leader">
+       <span>${i+1}. ${escapeHtml(r.name)}</span>
+       <b>⭐ ${r.xp} XP</b>
+      </div>`
+     ).join('')
+   : '<div class="leader">Пока нет игроков — стань первым!</div>';
+
+ }catch(e){
+  $('leaders').innerHTML=
+   '<div class="leader">Рейтинг появится после запуска.</div>';
+ }
 }
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+function escapeHtml(s){
+ return String(s).replace(/[&<>"']/g,c=>({
+  '&':'&amp;',
+  '<':'&lt;',
+  '>':'&gt;',
+  '"':'&quot;',
+  "'":'&#39;'
+ }[c]));
+}
+
 async function dailyReward(){
- try{const r=await api('/api/daily',{method:'POST',body:'{}'});alert(r.claimed?'🎉 +25 монет и +10 XP!':'Сегодня награда уже получена.');await loadProfile();}
- catch(e){alert(e.message);}
+ try{
+  const r=await api('/api/daily',{
+   method:'POST',
+   body:'{}'
+  });
+
+  alert(
+   r.claimed
+    ? '🎉 +25 монет и +10 XP!'
+    : 'Сегодня награда уже получена.'
+  );
+
+  await loadProfile();
+ }catch(e){
+  alert(e.message);
+ }
 }
+
 async function reward(game){
- try{await api('/api/game-result',{method:'POST',body:JSON.stringify({game})});await loadProfile();await loadLeaders();}
- catch(e){$('notice').textContent=e.message;}
+ try{
+  await api('/api/game-result',{
+   method:'POST',
+   body:JSON.stringify({game})
+  });
+
+  await loadProfile();
+  await loadLeaders();
+ }catch(e){
+  $('notice').textContent=e.message;
+ }
 }
+
 function openGame(type){
- $('gamePanel').style.display='block';$('gamePanel').scrollIntoView({behavior:'smooth'});
- const c=$('gameContent');$('notice').textContent='';
+ $('gamePanel').style.display='block';
+ $('gamePanel').scrollIntoView({behavior:'smooth'});
+
+ const c=$('gameContent');
+ $('notice').textContent='';
+
  if(type==='number'){
   secretNumber=Math.floor(Math.random()*10)+1;
   $('gameTitle').textContent='🔢 Угадай число';
-  c.innerHTML='<p>Я загадал число от 1 до 10.</p><input id="guess" type="number" min="1" max="10" style="width:90px;padding:12px;border-radius:9px"><p><button onclick="guess()">Проверить</button></p>';
+
+  c.innerHTML=`
+   <p>Я загадал число от 1 до 10.</p>
+   <input id="guess" type="number" min="1" max="10"
+    style="width:90px;padding:12px;border-radius:9px">
+   <p><button onclick="guess()">Проверить</button></p>`;
  }
+
  if(type==='rps'){
   $('gameTitle').textContent='✊ Камень, ножницы, бумага';
-  c.innerHTML='<p>Выбирай свой ход!</p><button class="answer" onclick="rps(0)">✊</button><button class="answer" onclick="rps(1)">✌️</button><button class="answer" onclick="rps(2)">✋</button>';
+
+  if(currentOnlineRoom){
+   renderOnlineRoom(currentOnlineRoom);
+   startOnlinePolling();
+  }else{
+   c.innerHTML=`
+    <p>Выбери режим игры:</p>
+    <div class="online-actions">
+     <button onclick="showLocalRPS()">🤖 С компьютером</button>
+     <button onclick="showOnlineLobby()">🌐 Онлайн</button>
+    </div>`;
+  }
  }
+
  if(type==='quiz'){
   $('gameTitle').textContent='🧠 Викторина';
-  const qs=[['Сколько будет 7 × 8?',['54','56','64'],1],['Какая планета известна как Красная?',['Венера','Марс','Юпитер'],1],['Сколько сторон у шестиугольника?',['5','6','8'],1]];
-  quizIndex=Math.floor(Math.random()*qs.length);let q=qs[quizIndex];
-  c.innerHTML='<p>'+q[0]+'</p>'+q[1].map((v,i)=>`<button class="answer" onclick="quiz(${i})">${v}</button>`).join('');
+
+  const qs=[
+   ['Сколько будет 7 × 8?',['54','56','64'],1],
+   ['Какая планета известна как Красная?',['Венера','Марс','Юпитер'],1],
+   ['Сколько сторон у шестиугольника?',['5','6','8'],1]
+  ];
+
+  quizIndex=Math.floor(Math.random()*qs.length);
+  let q=qs[quizIndex];
+
+  c.innerHTML=
+   '<p>'+q[0]+'</p>'+
+   q[1].map((v,i)=>
+    `<button class="answer" onclick="quiz(${i})">${v}</button>`
+   ).join('');
+
   window.currentQuestion=q;
  }
- if(type==='ttt'){startTTT();}
+
+ if(type==='ttt'){
+  startTTT();
+ }
 }
-function closeGame(){$('gamePanel').style.display='none';}
+
+function closeGame(){
+ stopOnlinePolling();
+ $('gamePanel').style.display='none';
+}
+
 async function guess(){
  const n=Number($('guess').value);
- if(!Number.isInteger(n)||n<1||n>10){$('notice').textContent='Введи число от 1 до 10.';return;}
- if(n===secretNumber){$('notice').textContent='🎉 Верно! Награда начислена.';await reward('number');}
- else $('notice').textContent=n<secretNumber?'Больше! Попробуй ещё.':'Меньше! Попробуй ещё.';
+
+ if(!Number.isInteger(n)||n<1||n>10){
+  $('notice').textContent='Введи число от 1 до 10.';
+  return;
+ }
+
+ if(n===secretNumber){
+  $('notice').textContent='🎉 Верно! Награда начислена.';
+  await reward('number');
+ }else{
+  $('notice').textContent=
+   n<secretNumber?'Больше! Попробуй ещё.':'Меньше! Попробуй ещё.';
+ }
 }
+
+function showLocalRPS(){
+ stopOnlinePolling();
+ currentOnlineRoom=null;
+
+ $('gameContent').innerHTML=`
+  <p>Выбирай свой ход!</p>
+  <button class="answer" onclick="rps(0)">✊</button>
+  <button class="answer" onclick="rps(1)">✌️</button>
+  <button class="answer" onclick="rps(2)">✋</button>
+  <p><button class="secondary" onclick="openGame('rps')">← Выбор режима</button></p>`;
+
+ $('notice').textContent='';
+}
+
 async function rps(user){
- const bot=Math.floor(Math.random()*3),names=['Камень','Ножницы','Бумага'];
+ const bot=Math.floor(Math.random()*3);
+ const names=['Камень','Ножницы','Бумага'];
+
  let msg='Ничья!';
- if((user===0&&bot===1)||(user===1&&bot===2)||(user===2&&bot===0)){msg='🎉 Ты выиграл раунд!';await reward('rps');}
- else if(user!==bot)msg='В этот раз компьютер победил.';
- $('notice').textContent=names[user]+' против '+names[bot]+'. '+msg;
+
+ if(
+  (user===0&&bot===1)||
+  (user===1&&bot===2)||
+  (user===2&&bot===0)
+ ){
+  msg='🎉 Ты выиграл раунд!';
+  await reward('rps');
+ }else if(user!==bot){
+  msg='В этот раз компьютер победил.';
+ }
+
+ $('notice').textContent=
+  names[user]+' против '+names[bot]+'. '+msg;
 }
+
+function showOnlineLobby(){
+ stopOnlinePolling();
+ currentOnlineRoom=null;
+ onlineMoveSent=false;
+ onlineLastResult=null;
+
+ $('gameTitle').textContent='🌐 Онлайн-КНБ';
+
+ $('gameContent').innerHTML=`
+  <div class="online-box">
+   <p>Создай комнату и отправь её код другу.</p>
+   <button onclick="createOnlineRoom()">➕ Создать комнату</button>
+  </div>
+
+  <div class="online-box">
+   <p>Или введи код комнаты, которую создал друг.</p>
+   <input
+    id="roomCodeInput"
+    class="online-input"
+    maxlength="6"
+    placeholder="КОД КОМНАТЫ"
+    autocomplete="off">
+   <button onclick="joinOnlineRoom()">🔗 Подключиться</button>
+  </div>`;
+
+ $('notice').textContent='';
+}
+
+async function createOnlineRoom(){
+ $('notice').textContent='Создаём комнату...';
+
+ try{
+  const data=await api('/api/online/create',{
+   method:'POST',
+   body:'{}'
+  });
+
+  currentOnlineRoom=data.room;
+  onlineMoveSent=false;
+  onlineLastResult=null;
+
+  renderOnlineRoom(data.room);
+  startOnlinePolling();
+
+ }catch(e){
+  $('notice').textContent=e.message;
+ }
+}
+
+async function joinOnlineRoom(){
+ const input=$('roomCodeInput');
+
+ if(!input){
+  $('notice').textContent='Поле для кода не найдено.';
+  return;
+ }
+
+ const code=input.value.trim().toUpperCase();
+
+ if(code.length!==6){
+  $('notice').textContent='Введи код из 6 символов.';
+  return;
+ }
+
+ $('notice').textContent='Подключаемся...';
+
+ try{
+  const data=await api('/api/online/join',{
+   method:'POST',
+   body:JSON.stringify({code})
+  });
+
+  currentOnlineRoom=data.room;
+  onlineMoveSent=false;
+  onlineLastResult=null;
+
+  renderOnlineRoom(data.room);
+  startOnlinePolling();
+
+ }catch(e){
+  $('notice').textContent=e.message;
+ }
+}
+
+function renderOnlineRoom(room){
+ currentOnlineRoom=room;
+
+ $('gameTitle').textContent='🌐 Онлайн-КНБ';
+
+ const players=room.players||[];
+
+ const playersHtml=players.map(p=>
+  `<div class="player-line">
+   ${escapeHtml(p.name)} ${p.you?'(это ты)':''}
+  </div>`
+ ).join('');
+
+ let html=`
+  <div class="online-box">
+   <p>Код комнаты:</p>
+   <div class="room-code">${escapeHtml(room.code)}</div>
+   <p>Передай этот код другу, чтобы он подключился.</p>
+   <div class="player-line">Игроки: ${players.length}/2</div>
+   ${playersHtml}
+  </div>`;
+
+ if(!room.ready){
+  html+=`
+   <div class="online-box">
+    <p>⏳ Ожидаем второго игрока...</p>
+   </div>`;
+ }else if(room.result){
+  const result=room.result;
+  const myId=String(profile?.user_id||'');
+  const moveNames={
+   rock:'✊ Камень',
+   scissors:'✌️ Ножницы',
+   paper:'✋ Бумага'
+  };
+
+  const myMove=result.moves?.[myId];
+
+  const opponentEntry=Object.entries(result.moves||{})
+   .find(([id])=>id!==myId);
+
+  const opponentMove=opponentEntry?.[1];
+
+  let resultText='Ничья! 🤝';
+
+  if(String(result.winner)===myId){
+   resultText='🎉 Ты выиграл!';
+  }else if(result.winner!=='draw'){
+   resultText='В этот раз победил соперник.';
+  }
+
+  html+=`
+   <div class="online-box">
+    <h3>Результат раунда</h3>
+    <p>Твой ход: ${moveNames[myMove]||'—'}</p>
+    <p>Ход соперника: ${moveNames[opponentMove]||'—'}</p>
+    <h2>${resultText}</h2>
+    <p>Раунд завершён.</p>
+   </div>`;
+ }else{
+  html+=`
+   <div class="online-box">
+    <p>Раунд ${room.round}</p>
+    ${onlineMoveSent
+     ? '<p>✅ Твой ход отправлен. Ждём соперника...</p>'
+     : '<p>Выбери свой ход:</p>'}`;
+
+  if(!onlineMoveSent){
+   html+=`
+    <button class="move-button" onclick="sendOnlineMove('rock')">✊</button>
+    <button class="move-button" onclick="sendOnlineMove('scissors')">✌️</button>
+    <button class="move-button" onclick="sendOnlineMove('paper')">✋</button>`;
+  }else{
+   html+=`<p>Соперник тоже должен сделать ход.</p>`;
+  }
+
+  if(room.moves_submitted===1&&!onlineMoveSent){
+   html+=`<p>Один игрок уже сделал ход. Теперь твоя очередь!</p>`;
+  }
+
+  html+=`</div>`;
+ }
+
+ html+=`
+  <div class="online-actions">
+   <button class="secondary" onclick="showOnlineLobby()">В меню онлайн-игры</button>
+  </div>`;
+
+ $('gameContent').innerHTML=html;
+
+ if(room.result){
+  stopOnlinePolling();
+
+  const resultKey=JSON.stringify(room.result);
+
+  if(onlineLastResult!==resultKey){
+   onlineLastResult=resultKey;
+   $('notice').textContent='Раунд завершён!';
+  }
+ }
+}
+
+async function sendOnlineMove(move){
+ if(!currentOnlineRoom||onlineMoveSent)return;
+
+ $('notice').textContent='Отправляем ход...';
+
+ try{
+  await api(
+   '/api/online/room/'+encodeURIComponent(currentOnlineRoom.code)+'/move',
+   {
+    method:'POST',
+    body:JSON.stringify({move})
+   }
+  );
+
+  onlineMoveSent=true;
+  await pollOnlineRoom();
+
+ }catch(e){
+  $('notice').textContent=e.message;
+ }
+}
+
+async function pollOnlineRoom(){
+ if(!currentOnlineRoom)return;
+
+ try{
+  const room=await api(
+   '/api/online/room/'+encodeURIComponent(currentOnlineRoom.code)
+  );
+
+  renderOnlineRoom(room);
+
+ }catch(e){
+  $('notice').textContent=e.message;
+  stopOnlinePolling();
+ }
+}
+
+function startOnlinePolling(){
+ stopOnlinePolling();
+
+ pollOnlineRoom();
+
+ onlinePollTimer=setInterval(()=>{
+  pollOnlineRoom();
+ },1200);
+}
+
+function stopOnlinePolling(){
+ if(onlinePollTimer){
+  clearInterval(onlinePollTimer);
+  onlinePollTimer=null;
+ }
+}
+
 async function quiz(i){
- if(i===window.currentQuestion[2]){$('notice').textContent='🎉 Правильно!';await reward('quiz');}
- else $('notice').textContent='Пока неверно. Попробуй ещё раз в следующем раунде!';
+ if(i===window.currentQuestion[2]){
+  $('notice').textContent='🎉 Правильно!';
+  await reward('quiz');
+ }else{
+  $('notice').textContent=
+   'Пока неверно. Попробуй ещё раз в следующем раунде!';
+ }
 }
+
 function startTTT(){
- $('gameTitle').textContent='❌ Крестики-нолики';board=Array(9).fill('');over=false;drawTTT();
-}
-function winner(s){
- const lines=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
- return lines.some(line=>line.every(i=>board[i]===s));
-}
-function drawTTT(){
- $('gameContent').innerHTML='<div style="display:grid;grid-template-columns:repeat(3,70px);gap:6px;justify-content:center">'+board.map((v,i)=>`<button style="height:65px;font-size:24px;padding:0" onclick="moveTTT(${i})">${v||'·'}</button>`).join('')+'</div><p><button class="secondary" onclick="startTTT()">Новая игра</button></p>';
-}
-async function moveTTT(i){
- if(over||board[i])return;
- board[i]='❌';
- if(winner('❌')){over=true;drawTTT();$('notice').textContent='🎉 Ты победил!';await reward('ttt');return;}
- let free=board.map((v,j)=>v? -1:j).filter(j=>j>=0);
- if(!free.length){over=true;drawTTT();$('notice').textContent='Ничья!';return;}
- board[free[Math.floor(Math.random()*free.length)]]='⭕';
- if(winner('⭕')){over=true;$('notice').textContent='Компьютер выиграл. Попробуй ещё!';}
- else if(!board.includes('')){over=true;$('notice').textContent='Ничья!';}
+ $('gameTitle').textContent='❌ Крестики-нолики';
+ board=Array(9).fill('');
+ over=false;
  drawTTT();
 }
-loadProfile();loadLeaders();
+
+function winner(s){
+ const lines=[
+  [0,1,2],[3,4,5],[6,7,8],
+  [0,3,6],[1,4,7],[2,5,8],
+  [0,4,8],[2,4,6]
+ ];
+
+ return lines.some(line=>line.every(i=>board[i]===s));
+}
+
+function drawTTT(){
+ $('gameContent').innerHTML=
+  '<div style="display:grid;grid-template-columns:repeat(3,70px);gap:6px;justify-content:center">'+
+  board.map((v,i)=>
+   `<button style="height:65px;font-size:24px;padding:0" onclick="moveTTT(${i})">${v||'·'}</button>`
+  ).join('')+
+  '</div><p><button class="secondary" onclick="startTTT()">Новая игра</button></p>';
+}
+
+async function moveTTT(i){
+ if(over||board[i])return;
+
+ board[i]='❌';
+
+ if(winner('❌')){
+  over=true;
+  drawTTT();
+  $('notice').textContent='🎉 Ты победил!';
+  await reward('ttt');
+  return;
+ }
+
+ let free=board.map((v,j)=>v?-1:j).filter(j=>j>=0);
+
+ if(!free.length){
+  over=true;
+  drawTTT();
+  $('notice').textContent='Ничья!';
+  return;
+ }
+
+ board[free[Math.floor(Math.random()*free.length)]]='⭕';
+
+ if(winner('⭕')){
+  over=true;
+  $('notice').textContent='Компьютер выиграл. Попробуй ещё!';
+ }else if(!board.includes('')){
+  over=true;
+  $('notice').textContent='Ничья!';
+ }
+
+ drawTTT();
+}
+
+loadProfile();
+loadLeaders();
 </script>
 </body>
 </html>
