@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl
 from aiohttp import web
 
 from database import get_or_create, claim_daily, leaderboard
+from online import register_online_routes
 
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -23,7 +24,6 @@ def validate_init_data(init_data: str):
     try:
         pairs_list = parse_qsl(init_data, keep_blank_values=True)
 
-        # Reject duplicate fields.
         if len(dict(pairs_list)) != len(pairs_list):
             return None
 
@@ -115,8 +115,6 @@ async def daily(request):
 
 
 async def game_result(request):
-    # Rewards are temporarily disabled until each game's
-    # result can be verified securely on the server.
     return web.json_response(
         {"error": "Game verification is not configured yet"},
         status=409
@@ -145,5 +143,7 @@ def create_app(bot=None):
     app.router.add_post("/api/daily", daily)
     app.router.add_post("/api/game-result", game_result)
     app.router.add_get("/api/leaderboard", top)
+
+    register_online_routes(app)
 
     return app
