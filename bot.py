@@ -8,16 +8,22 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from database import init_db
+from api import create_app
+
+
 TOKEN = os.getenv("BOT_TOKEN")
 WEBAPP_URL = os.getenv("WEBAPP_URL")
-HOST = "0.0.0.0"
 PORT = int(os.getenv("PORT", "8080"))
 
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+
 if not TOKEN:
-    raise RuntimeError("Set BOT_TOKEN environment variable")
+    raise RuntimeError("BOT_TOKEN is required")
 
 if not WEBAPP_URL or not WEBAPP_URL.startswith("https://"):
-    raise RuntimeError("Set WEBAPP_URL to your HTTPS address")
+    raise RuntimeError("WEBAPP_URL must be an HTTPS address")
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -26,10 +32,12 @@ dp = Dispatcher()
 @dp.message(CommandStart())
 async def start(message: Message):
     keyboard = InlineKeyboardBuilder()
+
     keyboard.button(
         text="🎮 Открыть GameZone",
         web_app=WebAppInfo(url=WEBAPP_URL)
     )
+
     await message.answer(
         "Добро пожаловать в GameZone Neon!",
         reply_markup=keyboard.as_markup()
@@ -37,31 +45,35 @@ async def start(message: Message):
 
 
 async def main():
-    from database import init_db
-
     await init_db()
 
-    app = web.Application()
-    app.router.add_get(
-        "/",
-        lambda request: web.FileResponse("static/index.html")
+    app = create_app(bot)
+
+    async def index(request):
+        return web.FileResponse(STATIC_DIR / "index.html")
+
+    app.router.add_get("/", index)
+    app.router.add_static(
+        "/static/",
+        path=STATIC_DIR,
+        show_index=False
     )
-    app.router.add_static("/static/", path="static", show_index=False)
-    app.router.add_get("/health", lambda request: web.json_response({"ok": True}))
+    app.router.add_get(
+        "/health",
+        lambda request: web.json_response({"ok": True})
+    )
 
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, HOST, PORT)
+
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
 
-    polling_task = asyncio.create_task(dp.start_polling(bot))
-
-    print(f"GameZone Neon server started on port {PORT}")
+    print(f"GameZone Neon started on port {PORT}")
 
     try:
-        await polling_task
+        await dp.start_polling(bot)
     finally:
-        polling_task.cancel()
         await runner.cleanup()
         await bot.session.close()
 
